@@ -24,7 +24,7 @@ text = "Register laraveljmespath.New() for JMESPATH_* environment configuration,
 
 [[feature]]
 title = "Verified parity and compliance"
-text = "Tested against 223 PHP 8.5 fixtures from mtdowling/jmespath.php 2.11.0, 1,009 jmespath.test compliance cases, and 3 Go fuzz targets."
+text = "Tested against 223 PHP 8.5 fixtures from mtdowling/jmespath.php 2.11.0, 1,009 official JMESPath compliance cases, and 3 Go fuzz targets."
 
 [[example]]
 title = "Query JSON documents directly"

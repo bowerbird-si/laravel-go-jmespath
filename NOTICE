@@ -7,6 +7,7 @@ That code remains under the project's licence, whose notice follows.
 --------------------------------------------------------------------------------
 mtdowling/jmespath.php 2.11.0
 https://github.com/jmespath/jmespath.php
+Also provides testdata/compliance/letexpr.json.
 Licence: MIT
 
 Copyright (c) 2014 Michael Dowling, https://github.com/mtdowling
@@ -30,6 +31,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 --------------------------------------------------------------------------------
-jmespath/jmespath.test (commit 53abcc37901891cf4308fcd910eab287416c4609)
-https://github.com/jmespath/jmespath.test
-Compliance test suite used under testdata/compliance/. Licence: MIT.
+jmespath/jmespath.py 1.1.0 (commit 6ff419a8b171d055a9bfc6904605bceb8b7a80ef)
+https://github.com/jmespath/jmespath.py
+Official JMESPath compliance suite JSON files under testdata/compliance/
+(basic.json, boolean.json, current.json, escape.json, filters.json,
+functions.json, identifiers.json, indices.json, literal.json, multiselect.json,
+pipe.json, slice.json, syntax.json, unicode.json, wildcard.json).
+Licence: MIT
+
+Copyright (c) 2013 Amazon.com, Inc. or its affiliates.  All Rights Reserved
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

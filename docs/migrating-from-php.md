@@ -56,7 +56,7 @@ Every `diverged` ability in [`parity.toml`](../parity.toml) is listed here:
 - **`utils.empty_container_distinction`, `fn.values`, and `fn.merge`:** PHP associative arrays conflate JSON arrays and objects, and PHP 2.11.0 accepts indexed arrays (empty or non-empty) in `values()` and `merge()`. Go distinguishes slices (`[]any`) from objects (`map[string]any`) per the official JMESPath specification:
   - `jmespath.Equal([]any{}, map[string]any{})` returns `false`.
   - `values` and `merge` accept only JSON objects and return `ErrInvalidType` on both empty and non-empty arrays (use `map[string]any{}` for empty objects).
-  - Object wildcard projections (`*`) on an empty slice `[]any{}` return `nil` (for example `*||*|*|*` on `[]` returns `nil`, matching `jmespath/jmespath.test`).
+  - Object wildcard projections (`*`) on an empty slice `[]any{}` return `nil` (for example `*||*|*|*` on `[]` returns `nil`, matching the official JMESPath compliance suite).
 - **`fn.to_string`:** Emits compact RFC 8259 UTF-8 JSON with sorted map keys and unescaped non-ASCII runes and `/` (for example `to_string(`["é/x"]`)` returns `["é/x"]`), whereas PHP `json_encode` escapes non-ASCII characters as `\uXXXX` and `/` as `\/` (`["\u00e9\/x"]`).
 - **`fn.sum`:** Accumulates exact integers with `math/big` before float conversion, so `[9223372036854775807, 1, -9223372036854775807]` returns `1` instead of PHP's float-promoted `0.0`.
 - **Parser and lexer edge cases:** Go rejects trailing commas in function calls (`length(@,)`) per the JMESPath grammar (PHP accepts them), and `Token.Position` reports the 0-based start byte offset of every token (including two-character operators like `==`, where PHP reports the second character offset).

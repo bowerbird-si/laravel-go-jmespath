@@ -98,7 +98,7 @@ sure, open an issue first.
 
 ## Credits
 
-Based on [mtdowling/jmespath.php](https://github.com/jmespath/jmespath.php) and tested against the official [jmespath/jmespath.test](https://github.com/jmespath/jmespath.test) compliance suite. Their licence notices are in [NOTICE](NOTICE).
+Based on [mtdowling/jmespath.php](https://github.com/jmespath/jmespath.php) and tested against the official JMESPath compliance suite sourced from [jmespath/jmespath.py](https://github.com/jmespath/jmespath.py) (MIT). Their licence notices are in [NOTICE](NOTICE).
 
 ## Status and licence
 
