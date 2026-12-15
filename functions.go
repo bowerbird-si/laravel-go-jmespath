@@ -47,7 +47,30 @@ func (e evaluator) call(name string, args []any) (any, error) {
 		return nil, err
 	}
 	if custom, ok := e.functions[name]; ok {
-		return custom(args)
+		callArgs := make([]any, len(args))
+		var boundRefs []*ExpRef
+		evCopy := e
+		for i, arg := range args {
+			if ref, isRef := arg.(*ExpRef); isRef && ref != nil {
+				wrapped := &ExpRef{
+					node:      ref.node,
+					scope:     ref.scope,
+					limits:    e.budget.limits,
+					functions: e.functions,
+					bound:     &evCopy,
+				}
+				boundRefs = append(boundRefs, wrapped)
+				callArgs[i] = wrapped
+			} else {
+				callArgs[i] = arg
+			}
+		}
+		defer func() {
+			for _, ref := range boundRefs {
+				ref.bound = nil
+			}
+		}()
+		return custom(callArgs)
 	}
 	sig, ok := signatures[name]
 	if !ok {
@@ -115,7 +138,7 @@ func (e evaluator) call(name string, args []any) (any, error) {
 		return valueLength(args[0], b)
 	case "map":
 		a, _ := arrayValue(args[1])
-		return mapValues(args[0].(*ExpRef), a, b)
+		return mapValues(e, args[0].(*ExpRef), a)
 	case "merge":
 		return mergeObjects(args, b)
 	case "not_null":
@@ -135,7 +158,7 @@ func (e evaluator) call(name string, args []any) (any, error) {
 		if len(args) == 2 {
 			ref = args[1].(*ExpRef)
 		}
-		return orderValues(name, a, ref, b)
+		return orderValues(e, name, a, ref)
 	case "to_array":
 		if _, ok := arrayValue(args[0]); ok {
 			return args[0], nil
@@ -308,7 +331,8 @@ func valueLength(v any, b *budget) (any, error) {
 	return obj.len(), nil
 }
 
-func mapValues(ref *ExpRef, a collection, b *budget) (any, error) {
+func mapValues(e evaluator, ref *ExpRef, a collection) (any, error) {
+	b := e.budget
 	if err := b.allocate(a.len()); err != nil {
 		return nil, err
 	}
@@ -317,7 +341,7 @@ func mapValues(ref *ExpRef, a collection, b *budget) (any, error) {
 	}
 	out := make([]any, a.len())
 	for i := range out {
-		v, err := ref.Evaluate(a.at(i))
+		v, err := e.evalRef(ref, a.at(i))
 		if err != nil {
 			return nil, err
 		}
@@ -355,7 +379,8 @@ type sortItem struct {
 	num   number
 }
 
-func orderValues(name string, a collection, ref *ExpRef, b *budget) (any, error) {
+func orderValues(e evaluator, name string, a collection, ref *ExpRef) (any, error) {
+	b := e.budget
 	sortAll := name == "sort" || name == "sort_by"
 	maximum := name == "max" || name == "max_by"
 	var items []sortItem
@@ -384,7 +409,7 @@ func orderValues(name string, a collection, ref *ExpRef, b *budget) (any, error)
 		key := value
 		if ref != nil {
 			var err error
-			key, err = ref.Evaluate(value)
+			key, err = e.evalRef(ref, value)
 			if err != nil {
 				return nil, err
 			}

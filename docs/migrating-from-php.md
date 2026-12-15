@@ -51,12 +51,17 @@ names, err := laraveljmespath.Search(r, "people[?age >= `30`].name", data)
 
 Every `diverged` ability in [`parity.toml`](../parity.toml) is listed here:
 
-- **`runtime.compiler` (`CompilerRuntime`, `TreeCompiler`, `JP_PHP_COMPILE`, `Env::cleanCompileDir`):** Go compiles JMESPath expressions into immutable in-memory ASTs via `jmespath.Compile` and caches them in memory inside `*jmespath.Runtime` (up to `MaxCacheEntries`). It never emits source files to disk or reads `JP_PHP_COMPILE`.
+- **`runtime.compiler` (`CompilerRuntime`, `TreeCompiler`, `JP_PHP_COMPILE`, `Env::cleanCompileDir`):** Go compiles JMESPath expressions into immutable in-memory ASTs via `jmespath.Compile` and caches them in a bounded LRU inside `*jmespath.Runtime` (default 1,024 entries / 4 MiB). One-shot `jmespath.Search` does not cache globally. Go never emits source files to disk or reads `JP_PHP_COMPILE`.
 - **`cli.jp` (`bin/jp.php`):** `laravel-go-jmespath` is a Go library and Laravel for Go package; it does not install a standalone `jp` CLI executable.
-- **`utils.empty_container_distinction`:** PHP associative arrays cannot distinguish an empty JSON array `[]` from an empty JSON object `{}` after `json_decode(..., true)`. Go distinguishes `[]any{}` from `map[string]any{}` per the official JMESPath specification:
+- **`utils.empty_container_distinction`, `fn.values`, and `fn.merge`:** PHP associative arrays conflate JSON arrays and objects, and PHP 2.11.0 accepts indexed arrays (empty or non-empty) in `values()` and `merge()`. Go distinguishes slices (`[]any`) from objects (`map[string]any`) per the official JMESPath specification:
   - `jmespath.Equal([]any{}, map[string]any{})` returns `false`.
-  - `values([]any{})` and `merge([]any{}, []any{})` return `ErrInvalidType` (use `map[string]any{}` for empty JSON objects).
+  - `values` and `merge` accept only JSON objects and return `ErrInvalidType` on both empty and non-empty arrays (use `map[string]any{}` for empty objects).
   - Object wildcard projections (`*`) on an empty slice `[]any{}` return `nil` (for example `*||*|*|*` on `[]` returns `nil`, matching `jmespath/jmespath.test`).
+- **`fn.to_string`:** Emits compact RFC 8259 UTF-8 JSON with sorted map keys and unescaped non-ASCII runes and `/` (for example `to_string(`["é/x"]`)` returns `["é/x"]`), whereas PHP `json_encode` escapes non-ASCII characters as `\uXXXX` and `/` as `\/` (`["\u00e9\/x"]`).
+- **`fn.sum`:** Accumulates exact integers with `math/big` before float conversion, so `[9223372036854775807, 1, -9223372036854775807]` returns `1` instead of PHP's float-promoted `0.0`.
+- **Parser and lexer edge cases:** Go rejects trailing commas in function calls (`length(@,)`) per the JMESPath grammar (PHP accepts them), and `Token.Position` reports the 0-based start byte offset of every token (including two-character operators like `==`, where PHP reports the second character offset).
+- **PHP-only `Utils` helpers and PHP interfaces:** Direct PHP helpers `Utils::toArray`, `Utils::add`, and `Utils::stableSort` and PHP `ArrayAccess`/`Countable`/`__toString` objects are not ported; Go uses native slices, maps, `slices.SortStableFunc`, and `SearchJSON`.
+- **Unpaired UTF-16 surrogates:** Unpaired surrogate escapes (`\uD800`..`\uDFFF`) are rejected with `ErrSyntax` consistently across quoted identifiers, backtick JSON literals, and `SearchJSON` documents.
 
 ## Migration traps
 

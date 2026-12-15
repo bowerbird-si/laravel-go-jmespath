@@ -5,7 +5,7 @@ Install `laravel-go-jmespath`, evaluate your first JMESPath query against JSON d
 ## Prerequisites
 
 - Go 1.27 or newer.
-- Laravel for Go (`go.laravel.com` v0.3.0) if you use the `laraveljmespath` adapter. The root `jmespath` package uses only the Go standard library.
+- Laravel for Go (`go.laravel.com` v0.3.0) if you use the `laraveljmespath` adapter (64-bit targets; the root `jmespath` package uses only the Go standard library and also builds on 32-bit `GOARCH=386`, whereas `go.laravel.com` v0.3.0's pagination package requires 64-bit `int`).
 
 ## Install
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"reflect"
 	"strconv"
@@ -12,19 +13,22 @@ import (
 	"unicode/utf8"
 )
 
-func decodeJSON(ctx context.Context, data []byte, maxDepth int) (any, error) {
-	if err := checkJSONDepth(ctx, data, maxDepth); err != nil {
+func decodeJSON(ctx context.Context, data []byte, maxDepth, maxElements int) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(data) {
+		return nil, fail(ErrSyntax, "invalid UTF-8 in JSON")
+	}
+	if err := checkJSONSurrogates(ctx, data); err != nil {
 		return nil, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		var invalid *json.SyntaxError
-		if errors.As(err, &invalid) {
-			return nil, syntax(int(invalid.Offset)-1, "invalid JSON")
-		}
-		return nil, syntax(len(data), "incomplete JSON")
+	elements := 0
+	value, err := decodeJSONValue(ctx, decoder, 0, maxDepth, &elements, maxElements)
+	if err != nil {
+		return nil, err
 	}
 	for i := int(decoder.InputOffset()); i < len(data); i++ {
 		switch data[i] {
@@ -33,80 +37,163 @@ func decodeJSON(ctx context.Context, data []byte, maxDepth int) (any, error) {
 			return nil, syntax(i, "trailing data after JSON value")
 		}
 	}
-	return normalizeJSON(ctx, value)
+	return value, nil
 }
 
-func checkJSONDepth(ctx context.Context, data []byte, maxDepth int) error {
-	depth := 0
-	quoted, escaped := false, false
-	for i, c := range data {
-		if i%4096 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		if quoted {
-			switch {
-			case escaped:
-				escaped = false
-			case c == '\\':
-				escaped = true
-			case c == '"':
-				quoted = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			quoted = true
-		case '{', '[':
-			depth++
-			if depth > maxDepth {
-				return fail(ErrDepthLimitExceeded, "JSON nesting limit exceeded")
-			}
-		case '}', ']':
-			depth--
-			if depth < 0 {
-				return syntax(i, "unexpected JSON closing delimiter")
-			}
+func decodeJSONValue(ctx context.Context, dec *json.Decoder, depth, maxDepth int, elements *int, maxElements int) (any, error) {
+	*elements++
+	if *elements > maxElements {
+		return nil, fail(ErrInputTooLarge, "JSON document has too many elements")
+	}
+	if *elements%256 == 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
-	if !utf8.Valid(data) {
-		return fail(ErrSyntax, "invalid UTF-8 in JSON")
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, jsonDecodeError(err, int(dec.InputOffset()))
 	}
-	return ctx.Err()
+	return decodeJSONToken(ctx, dec, tok, depth, maxDepth, elements, maxElements)
 }
 
-// The preflight scan and JSON decoder bound the recursion in this walk.
-func normalizeJSON(ctx context.Context, value any) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	switch v := value.(type) {
+func decodeJSONToken(ctx context.Context, dec *json.Decoder, tok json.Token, depth, maxDepth int, elements *int, maxElements int) (any, error) {
+	switch v := tok.(type) {
+	case json.Delim:
+		if depth+1 > maxDepth {
+			return nil, fail(ErrDepthLimitExceeded, "JSON nesting limit exceeded")
+		}
+		switch v {
+		case '[':
+			arr := make([]any, 0)
+			for dec.More() {
+				elem, err := decodeJSONValue(ctx, dec, depth+1, maxDepth, elements, maxElements)
+				if err != nil {
+					return nil, err
+				}
+				arr = append(arr, elem)
+			}
+			end, err := dec.Token()
+			if err != nil {
+				return nil, jsonDecodeError(err, int(dec.InputOffset()))
+			}
+			if delim, ok := end.(json.Delim); !ok || delim != ']' {
+				return nil, syntax(int(dec.InputOffset()), "expected closing ']'")
+			}
+			return arr, nil
+		case '{':
+			obj := make(map[string]any)
+			for dec.More() {
+				*elements++
+				if *elements > maxElements {
+					return nil, fail(ErrInputTooLarge, "JSON document has too many elements")
+				}
+				if *elements%256 == 0 {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+				}
+				keyTok, err := dec.Token()
+				if err != nil {
+					return nil, jsonDecodeError(err, int(dec.InputOffset()))
+				}
+				key, ok := keyTok.(string)
+				if !ok {
+					return nil, syntax(int(dec.InputOffset()), "expected JSON object key")
+				}
+				val, err := decodeJSONValue(ctx, dec, depth+1, maxDepth, elements, maxElements)
+				if err != nil {
+					return nil, err
+				}
+				obj[key] = val
+			}
+			end, err := dec.Token()
+			if err != nil {
+				return nil, jsonDecodeError(err, int(dec.InputOffset()))
+			}
+			if delim, ok := end.(json.Delim); !ok || delim != '}' {
+				return nil, syntax(int(dec.InputOffset()), "expected closing '}'")
+			}
+			return obj, nil
+		default:
+			return nil, syntax(int(dec.InputOffset()), "unexpected JSON delimiter")
+		}
 	case json.Number:
 		n := decodeNumber(string(v), true)
 		if n == nil {
 			return nil, fail(ErrInvalidValue, "JSON number is out of range")
 		}
 		return n, nil
-	case []any:
-		for i, child := range v {
-			n, err := normalizeJSON(ctx, child)
-			if err != nil {
-				return nil, err
+	default:
+		return v, nil
+	}
+}
+
+func jsonDecodeError(err error, offset int) error {
+	var invalid *json.SyntaxError
+	if errors.As(err, &invalid) {
+		return syntax(int(invalid.Offset)-1, "invalid JSON")
+	}
+	if errors.Is(err, io.EOF) {
+		return syntax(offset, "incomplete JSON")
+	}
+	return syntax(offset, "invalid JSON")
+}
+
+// checkJSONSurrogates rejects unpaired UTF-16 surrogate escapes inside JSON
+// strings so keys and string values cannot silently turn into U+FFFD.
+func checkJSONSurrogates(ctx context.Context, data []byte) error {
+	inString := false
+	for i := 0; i < len(data); i++ {
+		if i%4096 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			v[i] = n
 		}
-	case map[string]any:
-		for key, child := range v {
-			n, err := normalizeJSON(ctx, child)
-			if err != nil {
-				return nil, err
+		c := data[i]
+		if !inString {
+			if c == '"' {
+				inString = true
 			}
-			v[key] = n
+			continue
+		}
+		if c == '"' {
+			inString = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(data) {
+			return syntax(i, "incomplete escape sequence in JSON string")
+		}
+		i++
+		if data[i] != 'u' {
+			continue
+		}
+		if i+4 >= len(data) {
+			return syntax(i-1, "incomplete unicode escape in JSON string")
+		}
+		unit, err := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
+		if err != nil {
+			return syntax(i-1, "invalid unicode escape in JSON string")
+		}
+		i += 4
+		switch {
+		case unit >= 0xDC00 && unit <= 0xDFFF:
+			return syntax(i-5, "unpaired low surrogate in JSON string")
+		case unit >= 0xD800 && unit <= 0xDBFF:
+			if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+				return syntax(i-5, "unpaired high surrogate in JSON string")
+			}
+			low, err := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
+			if err != nil || low < 0xDC00 || low > 0xDFFF {
+				return syntax(i-5, "unpaired high surrogate in JSON string")
+			}
+			i += 6
 		}
 	}
-	return value, nil
+	return nil
 }
 
 type jsonOutput struct {

@@ -50,18 +50,22 @@ Follows [mtdowling/jmespath.php](https://github.com/jmespath/jmespath.php) 2.11.
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 52 | 49 | 3 | 0 | 223 | 2026-12-15 |
+| full | 52 | 45 | 7 | 0 | 223 | 2026-12-15 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-jmespath/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
 
 ## Differences from PHP
 
-- **`runtime.compiler`:** Go compiles JMESPath expressions into immutable in-memory ASTs via `Compile` and caches them inside `*Runtime` (default 1,024 entries) rather than emitting PHP source files to disk or reading `JP_PHP_COMPILE`.
+- **`runtime.compiler`:** Go compiles JMESPath expressions into immutable in-memory ASTs via `Compile` and caches them in an LRU inside `*Runtime` (default 1,024 entries / 4 MiB) rather than emitting PHP source files to disk or reading `JP_PHP_COMPILE`. One-shot `jmespath.Search` does not cache globally.
 - **`cli.jp`:** Library port for Go and Laravel for Go applications; does not ship a standalone `jp` CLI binary.
-- **`utils.empty_container_distinction`:** Go distinguishes empty slices (`[]any{}`) from empty maps (`map[string]any{}`) per the JMESPath specification: `Equal([]any{}, map[string]any{})` is `false`, `values([])` and `merge([], [])` return `ErrInvalidType`, and object projections (`*`) on `[]` return `nil`.
-- **Resource limits:** Parsing, JSON decoding, and evaluation enforce configurable bounds on expression length, tokens, nesting depth, evaluation steps, output elements, output bytes, and JSON input bytes (`jmespath.DefaultLimits()`).
-- **Deterministic map order:** Object wildcard projections (`*`), `keys()`, `values()`, and `to_string()` iterate Go map keys in sorted order rather than PHP's insertion order.
+- **`utils.empty_container_distinction`, `fn.values`, and `fn.merge`:** Go distinguishes slices (`[]any`) from objects (`map[string]any`) per the JMESPath specification: `Equal([]any{}, map[string]any{})` is `false`, `values()` and `merge()` reject both empty and non-empty arrays with `ErrInvalidType` (PHP 2.11.0 accepts indexed arrays), and object projections (`*`) on `[]` return `nil`.
+- **`fn.to_string`:** Emits compact RFC 8259 UTF-8 JSON with sorted map keys and unescaped non-ASCII runes and `/` (`["é/x"]`), whereas PHP `json_encode` escapes non-ASCII runes as `\uXXXX` and `/` as `\/` (`["\u00e9\/x"]`).
+- **`fn.sum`:** Accumulates exact integers with `math/big` before converting to float on overflow, so `[9223372036854775807, 1, -9223372036854775807]` returns `1` rather than PHP's float-promoted `0.0`.
+- **Parser and lexer edge cases:** Go rejects trailing commas in function argument lists (`length(@,)`) per the JMESPath grammar (PHP accepts them), and `Token.Position` reports the 0-based start byte offset for two-character operators (`==`, `!=`, `<=`, `>=`, `&&`, `||`) rather than PHP's second-character offset.
+- **PHP-only runtime helpers:** Direct PHP helpers `Utils::toArray`, `Utils::add`, `Utils::stableSort` and PHP `ArrayAccess`/`Countable`/`__toString` objects are not ported; Go uses native slices, maps, `slices.SortStableFunc`, and `SearchJSON`.
+- **Resource limits and deterministic map order:** Parsing, JSON decoding, and evaluation enforce configurable limits (`jmespath.DefaultLimits()`), and object projections (`*`), `keys()`, `values()`, and `to_string()` iterate map keys in sorted order.
+- **32-bit compatibility:** The stdlib-only root `jmespath` core builds and passes tests on `GOARCH=386`; the `laraveljmespath` adapter is excluded from 32-bit builds because `go.laravel.com` v0.3.0's pagination package overflows 32-bit `int`.
 
 ## Installation and configuration
 
@@ -76,7 +80,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-jmespath/blob/main/do
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-42 tests · 223 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
+45 tests · 223 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

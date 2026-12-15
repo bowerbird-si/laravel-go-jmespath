@@ -41,11 +41,11 @@ func registerReportRoute(route *routing.Router, payload []byte) {
 }
 ```
 
-**How it works and pitfalls:** `laraveljmespath.Rule()` validates syntax and compile limits without inserting untrusted queries into the application runtime's cache, preventing cache eviction of trusted queries. Passing `r` as the context lets client disconnects cancel long-running evaluations.
+**How it works and pitfalls:** `laraveljmespath.Rule()` validates syntax and compile limits without inserting untrusted queries into the application runtime's cache. Note that the subsequent `laraveljmespath.SearchJSON` call executes on the application runtime and can admit valid in-budget queries into its bounded LRU cache; if a service executes exclusively one-off untrusted user queries, set `cfg.Limits.MaxCacheEntries = 0` (or `JMESPATH_CACHE_SIZE=0`). Passing `r` as the context lets client disconnects cancel JSON decoding and query evaluation.
 
 ## Recipe 2: Pre-compile webhook routing rules and run concurrently
 
-**Goal:** Compile a fixed set of JMESPath predicates once at startup and evaluate them across incoming webhook payloads from multiple goroutines with zero lock contention.
+**Goal:** Compile a fixed set of JMESPath predicates once at startup and share the immutable compiled expressions safely across concurrent goroutines.
 
 **Setup:** Import `github.com/bowerbird-si/laravel-go-jmespath` (stdlib only).
 

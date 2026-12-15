@@ -217,7 +217,7 @@ func literalToken(delimiter byte, raw string, limits Limits) (TokenType, any, er
 		return TokenQuotedIdentifier, value, nil
 	}
 	raw = strings.ReplaceAll(raw, "\\`", "`")
-	value, err := decodeJSON(context.Background(), []byte(raw), limits.MaxDepth)
+	value, err := decodeJSON(context.Background(), []byte(raw), limits.MaxDepth, limits.MaxInputElements)
 	switch {
 	case err == nil:
 		return TokenLiteral, value, nil

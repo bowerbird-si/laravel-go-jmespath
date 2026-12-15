@@ -99,7 +99,7 @@ func (c Config) buildRuntime() (*jmespath.Runtime, error) {
 // exposing scope values.
 func (c Config) String() string {
 	return fmt.Sprintf(
-		"laraveljmespath.Config{MaxExpressionBytes:%d, MaxTokens:%d, MaxDepth:%d, MaxSteps:%d, MaxOutputElements:%d, MaxOutputBytes:%d, MaxInputBytes:%d, MaxCacheEntries:%d, Functions:%d, ScopeKeys:%d}",
+		"laraveljmespath.Config{MaxExpressionBytes:%d, MaxTokens:%d, MaxDepth:%d, MaxSteps:%d, MaxOutputElements:%d, MaxOutputBytes:%d, MaxInputBytes:%d, MaxInputElements:%d, MaxCacheEntries:%d, MaxCacheBytes:%d, Functions:%d, ScopeKeys:%d}",
 		c.Limits.MaxExpressionBytes,
 		c.Limits.MaxTokens,
 		c.Limits.MaxDepth,
@@ -107,7 +107,9 @@ func (c Config) String() string {
 		c.Limits.MaxOutputElements,
 		c.Limits.MaxOutputBytes,
 		c.Limits.MaxInputBytes,
+		c.Limits.MaxInputElements,
 		c.Limits.MaxCacheEntries,
+		c.Limits.MaxCacheBytes,
 		len(c.Functions),
 		len(c.Scope),
 	)
@@ -132,7 +134,9 @@ func (c *Config) readFrom(env *config.Env) {
 	c.Limits.MaxOutputElements = env.Value("JMESPATH_MAX_OUTPUT_ELEMENTS", c.Limits.MaxOutputElements, parsePositiveInt)
 	c.Limits.MaxOutputBytes = env.Value("JMESPATH_MAX_OUTPUT_BYTES", c.Limits.MaxOutputBytes, parsePositiveInt)
 	c.Limits.MaxInputBytes = env.Value("JMESPATH_MAX_INPUT_BYTES", c.Limits.MaxInputBytes, parsePositiveInt)
+	c.Limits.MaxInputElements = env.Value("JMESPATH_MAX_INPUT_ELEMENTS", c.Limits.MaxInputElements, parsePositiveInt)
 	c.Limits.MaxCacheEntries = env.Value("JMESPATH_CACHE_SIZE", c.Limits.MaxCacheEntries, parseNonNegativeInt)
+	c.Limits.MaxCacheBytes = env.Value("JMESPATH_CACHE_BYTES", c.Limits.MaxCacheBytes, parseNonNegativeInt)
 	if msg, ok := env.Lookup("JMESPATH_VALIDATION_MESSAGE"); ok {
 		c.Message = msg
 	}

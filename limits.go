@@ -19,8 +19,12 @@ type Limits struct {
 	MaxOutputBytes int
 	// MaxInputBytes bounds the document supplied to SearchJSON.
 	MaxInputBytes int
+	// MaxInputElements bounds the total JSON values and object entries decoded by SearchJSON and JSON literals.
+	MaxInputElements int
 	// MaxCacheEntries bounds the runtime's compiled queries. Zero disables caching.
 	MaxCacheEntries int
+	// MaxCacheBytes bounds the aggregate retained byte estimate of cached queries. Zero disables caching.
+	MaxCacheBytes int
 }
 
 // DefaultLimits returns the default resource limits. For example,
@@ -34,7 +38,9 @@ func DefaultLimits() Limits {
 		MaxOutputElements:  65536,
 		MaxOutputBytes:     4 * 1024 * 1024,
 		MaxInputBytes:      16 * 1024 * 1024,
+		MaxInputElements:   65536,
 		MaxCacheEntries:    1024,
+		MaxCacheBytes:      4 * 1024 * 1024,
 	}
 }
 
@@ -42,8 +48,9 @@ func DefaultLimits() Limits {
 func (l Limits) Validate() error {
 	if l.MaxExpressionBytes <= 0 || l.MaxTokens <= 0 || l.MaxDepth <= 0 ||
 		l.MaxSteps <= 0 || l.MaxOutputElements <= 0 || l.MaxOutputBytes <= 0 ||
-		l.MaxInputBytes <= 0 || l.MaxCacheEntries < 0 {
-		return fail(ErrInvalidValue, "resource limits must be positive and cache size must be nonnegative")
+		l.MaxInputBytes <= 0 || l.MaxInputElements <= 0 ||
+		l.MaxCacheEntries < 0 || l.MaxCacheBytes < 0 {
+		return fail(ErrInvalidValue, "resource limits must be positive and cache limits must be nonnegative")
 	}
 	return nil
 }

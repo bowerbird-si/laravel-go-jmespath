@@ -132,7 +132,9 @@ func TestPackageReadsEnvAndFailsClosed(t *testing.T) {
 			"JMESPATH_MAX_OUTPUT_ELEMENTS":  "100",
 			"JMESPATH_MAX_OUTPUT_BYTES":     "2048",
 			"JMESPATH_MAX_INPUT_BYTES":      "4096",
+			"JMESPATH_MAX_INPUT_ELEMENTS":   "256",
 			"JMESPATH_CACHE_SIZE":           "0",
+			"JMESPATH_CACHE_BYTES":          "8192",
 			"JMESPATH_VALIDATION_MESSAGE":   ":attribute is invalid.",
 		}),
 		Packages: []laravel.Package{laraveljmespath.New()},
@@ -146,7 +148,9 @@ func TestPackageReadsEnvAndFailsClosed(t *testing.T) {
 		cfg.Limits.MaxOutputElements != 100 ||
 		cfg.Limits.MaxOutputBytes != 2048 ||
 		cfg.Limits.MaxInputBytes != 4096 ||
+		cfg.Limits.MaxInputElements != 256 ||
 		cfg.Limits.MaxCacheEntries != 0 ||
+		cfg.Limits.MaxCacheBytes != 8192 ||
 		cfg.Message != ":attribute is invalid." {
 		t.Fatalf("unexpected env config: %+v", cfg)
 	}
@@ -256,7 +260,7 @@ func TestHTTPValidationRuleAndQueryExecution(t *testing.T) {
 func TestValidationRuleEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	rt, err := jmespath.NewRuntime(jmespath.WithMaxDepth(4))
+	rt, err := jmespath.NewRuntime(jmespath.WithMaxDepth(4), jmespath.WithMaxExpressionBytes(16))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +275,17 @@ func TestValidationRuleEdgeCases(t *testing.T) {
 		t.Errorf("nil field failed: %v", err)
 	}
 	if err := r.Validate(context.Background(), validation.Field{Path: "q", Present: true, Value: "   "}); err != nil {
-		t.Errorf("blank field failed: %v", err)
+		t.Errorf("in-limit optional blank field failed: %v", err)
+	}
+	if err := r.Validate(context.Background(), validation.Field{Path: "q", Present: true, Value: strings.Repeat(" ", 17)}); err == nil {
+		t.Error("over-limit all-whitespace field unexpectedly passed")
+	}
+	// Cyclic Go pointer chain must fail cleanly without hanging.
+	type selfPtr *selfPtr
+	var cyclic selfPtr
+	cyclic = &cyclic
+	if err := r.Validate(context.Background(), validation.Field{Path: "q", Present: true, Value: cyclic}); err == nil {
+		t.Error("cyclic pointer value unexpectedly passed")
 	}
 	var nilPtr *string
 	if err := r.Validate(context.Background(), validation.Field{Path: "q", Present: true, Value: nilPtr}); err != nil {

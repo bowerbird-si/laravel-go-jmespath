@@ -8,7 +8,11 @@ import (
 // Version is the version of this module.
 const Version = "0.1.0"
 
-var defaultRuntime = &Runtime{config: configuration{limits: DefaultLimits()}}
+var defaultRuntime = &Runtime{config: configuration{limits: func() Limits {
+	l := DefaultLimits()
+	l.MaxCacheEntries = 0
+	return l
+}()}}
 
 // Search evaluates a query such as "items[*].name" against Go data.
 // PHP equivalent: JmesPath\search().

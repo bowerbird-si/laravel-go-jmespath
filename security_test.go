@@ -50,13 +50,24 @@ func TestCompileLimits(t *testing.T) {
 }
 
 func TestLimitConfiguration(t *testing.T) {
-	if limits := DefaultLimits(); limits != (Limits{65536, 4096, 64, 100000, 65536, 4 << 20, 16 << 20, 1024}) {
+	if limits := DefaultLimits(); limits != (Limits{
+		MaxExpressionBytes: 65536,
+		MaxTokens:          4096,
+		MaxDepth:           64,
+		MaxSteps:           100000,
+		MaxOutputElements:  65536,
+		MaxOutputBytes:     4 << 20,
+		MaxInputBytes:      16 << 20,
+		MaxInputElements:   65536,
+		MaxCacheEntries:    1024,
+		MaxCacheBytes:      4 << 20,
+	}) {
 		t.Fatalf("unexpected defaults: %#v", limits)
 	}
 	for _, opt := range []Option{
 		WithLimits(Limits{}), WithMaxDepth(0), WithMaxSteps(-1), WithMaxExpressionBytes(0),
-		WithMaxTokens(-1), WithMaxInputBytes(0), WithMaxOutputElements(0),
-		WithMaxOutputBytes(-1), WithCacheSize(-1), WithFunction("bad-name", nil),
+		WithMaxTokens(-1), WithMaxInputBytes(0), WithMaxInputElements(0), WithMaxOutputElements(0),
+		WithMaxOutputBytes(-1), WithCacheSize(-1), WithMaxCacheBytes(-1), WithFunction("bad-name", nil),
 		WithScope(map[string]any{"$bad": 1}), nil,
 	} {
 		if _, err := NewRuntime(opt); !errors.Is(err, ErrInvalidValue) {
@@ -242,6 +253,106 @@ func TestSearchJSONLimitsAndSyntax(t *testing.T) {
 	if got != "[[[[" || err != nil {
 		t.Fatalf("string delimiters: %v, %v", got, err)
 	}
+	// Shallow wide document just over MaxInputElements fails even when selecting a scalar.
+	_, err = SearchJSON("[0]", []byte(`[1,2,3,4,5,6]`), WithMaxInputElements(5))
+	requireLimit(t, err, ErrInputTooLarge)
+	// Overlength expression is rejected before decoding JSON.
+	_, err = SearchJSON(strings.Repeat("a", 20), []byte(`{"invalid":`), WithMaxExpressionBytes(10))
+	requireLimit(t, err, ErrExpressionTooLong)
+	// Unpaired UTF-16 surrogates are rejected consistently across identifiers, backtick literals, and SearchJSON.
+	for _, expr := range []string{
+		`"\uD800"`,
+		"`\"\\uD800\"`",
+		"`{\"\\uD800\":\"bad\"}`",
+		"`\"\\uDC00\"`",
+	} {
+		if _, err := Compile(expr); !errors.Is(err, ErrSyntax) {
+			t.Errorf("Compile(%s) = %v, want ErrSyntax", expr, err)
+		}
+	}
+	for _, raw := range []string{`{"\uD800":1}`, `{"a":"\uD800"}`, `["\uDC00"]`} {
+		if _, err := SearchJSON("@", []byte(raw)); !errors.Is(err, ErrSyntax) {
+			t.Errorf("SearchJSON(%s) = %v, want ErrSyntax", raw, err)
+		}
+	}
+	// Valid surrogate pair still decodes cleanly in all three contexts.
+	if got, err := SearchJSON(`"\uD83D\uDE00"`, []byte(`{"\uD83D\uDE00":"\uD83D\uDE00"}`)); err != nil || got != "😀" {
+		t.Fatalf("valid surrogate pair: got %#v, %v", got, err)
+	}
+	// Cancellation during streaming JSON decoding stops work cleanly.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	bigArray := "[" + strings.Repeat("1,", 1000) + "1]"
+	if _, err := SearchJSONContext(ctx, "[0]", []byte(bigArray)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled during JSON decode, got %v", err)
+	}
+	// Mid-decode cancellation using a context that cancels after initial entry check.
+	midCtx := &countdownContext{Context: context.Background(), remaining: 2}
+	if _, err := decodeJSON(midCtx, []byte(bigArray), 16, 10000); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected mid-decode context.Canceled, got %v", err)
+	}
+}
+
+type countdownContext struct {
+	context.Context
+	remaining int
+}
+
+func (c *countdownContext) Err() error {
+	if c.remaining > 0 {
+		c.remaining--
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestForeignExpRefRebindsBudgetAndIsConcurrencySafe(t *testing.T) {
+	// Capture an ExpRef in an outer call with generous limits and a lexical scope.
+	val, err := Search("let $tag = 'ok' in &[name, $tag]", nil, WithMaxSteps(10000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, ok := val.(*ExpRef)
+	if !ok {
+		t.Fatalf("expected *ExpRef, got %T", val)
+	}
+
+	items := make([]map[string]any, 40)
+	for i := range items {
+		items[i] = map[string]any{"name": "item"}
+	}
+
+	// Passing the foreign ref into a second evaluation with tighter limits must
+	// enforce the second call's limits, not the first call's.
+	_, err = Search("map($f, @)", items, WithScope(map[string]any{"f": ref}), WithMaxSteps(15))
+	requireLimit(t, err, ErrStepLimitExceeded)
+
+	// Passing the foreign ref into a canceled second call must respect the second context.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := SearchContext(ctx, "map($f, @)", items[:1], WithScope(map[string]any{"f": ref})); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on second call, got %v", err)
+	}
+
+	// Sharing the same foreign ref concurrently across goroutines must be race-free.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				got, err := Search("map($f, @)", items[:2], WithScope(map[string]any{"f": ref}))
+				if err != nil || !Equal(got, []any{[]any{"item", "ok"}, []any{"item", "ok"}}) {
+					t.Errorf("concurrent foreign ref: %#v, %v", got, err)
+					return
+				}
+				direct, err := ref.Evaluate(items[0])
+				if err != nil || !Equal(direct, []any{"item", "ok"}) {
+					t.Errorf("concurrent standalone ref.Evaluate: %#v, %v", direct, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestRuntimeCacheConcurrent(t *testing.T) {
@@ -265,8 +376,42 @@ func TestRuntimeCacheConcurrent(t *testing.T) {
 	if _, err := r.Compile("type(@)"); err != nil {
 		t.Fatal(err)
 	}
-	if r.CacheLen() != 1 {
-		t.Fatalf("cache did not clear at capacity: %d", r.CacheLen())
+	// LRU eviction drops only the least-recently-used entry (@), retaining length(@) and type(@).
+	if r.CacheLen() != 2 {
+		t.Fatalf("expected LRU cache len 2, got: %d", r.CacheLen())
+	}
+	// One-shot package-level Search does not accumulate entries in defaultRuntime.
+	if _, err := Search("foo.bar", map[string]any{"foo": map[string]any{"bar": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if defaultRuntime.CacheLen() != 0 {
+		t.Fatalf("defaultRuntime unexpectedly cached one-shot query: %d", defaultRuntime.CacheLen())
+	}
+	// Small byte budget prevents large JSON-literal queries from displacing hot entries.
+	bounded, err := NewRuntime(WithCacheSize(16), WithMaxCacheBytes(1200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hot1, err := bounded.Compile("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hot2, err := bounded.Compile("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigLit := "`" + `"` + strings.Repeat("x", 600) + `"` + "`"
+	if _, err := bounded.Compile(bigLit); err != nil {
+		t.Fatal(err)
+	}
+	if bounded.CacheBytes() > 1200 {
+		t.Fatalf("cache bytes %d exceeded budget 1200", bounded.CacheBytes())
+	}
+	if got1, err := bounded.Compile("a"); err != nil || got1 != hot1 {
+		t.Fatal("oversized literal evicted hot entry a")
+	}
+	if got2, err := bounded.Compile("b"); err != nil || got2 != hot2 {
+		t.Fatal("oversized literal evicted hot entry b")
 	}
 	if _, err := r.Search("type(@)", nil, WithMaxTokens(2)); !errors.Is(err, ErrTokenLimitExceeded) {
 		t.Fatalf("cached expression bypassed per-call limit: %v", err)

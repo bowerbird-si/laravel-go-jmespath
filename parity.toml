@@ -99,6 +99,7 @@ status = "covered"
 core = true
 tests = [
   "conformance_test.go::TestPHPParityLexerParser",
+  "conformance_test.go::TestCompileASTAndParserContract",
   "compliance_test.go::TestCompliance",
   "testdata/conformance/lexer_parser.json#parser-empty-expression",
   "testdata/conformance/lexer_parser.json#parser-invalid-fn-name",
@@ -211,6 +212,7 @@ status = "covered"
 core = true
 tests = [
   "conformance_test.go::TestPHPParityExpressions",
+  "compliance_test.go::TestCompliance",
   "testdata/conformance/expressions.json#expr-bool-or-fallback",
   "testdata/conformance/expressions.json#expr-bool-or-zero-truthy",
   "testdata/conformance/expressions.json#expr-bool-and-falsy",
@@ -259,6 +261,7 @@ status = "covered"
 core = true
 tests = [
   "conformance_test.go::TestPHPParityLet",
+  "compliance_test.go::TestCompliance",
   "security_test.go::TestLetDAGAmplification",
   "testdata/conformance/let.json#let-basic-binding",
   "testdata/conformance/let.json#let-nested-shadowing",
@@ -452,10 +455,12 @@ tests = [
 [[ability]]
 id = "fn.sum"
 upstream = "FnDispatcher: sum($list)"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Matches PHP on finite in-range numbers, but accumulates exact integers with math/big before float conversion so int64 boundary sums like [9223372036854775807, 1, -9223372036854775807] return 1 instead of PHP's float-promoted 0.0."
 tests = [
   "conformance_test.go::TestPHPParityFunctions",
+  "conformance_test.go::TestDocumentedPHPDivergences",
   "testdata/conformance/functions.json#fn-sum-numbers",
   "testdata/conformance/functions.json#fn-sum-empty",
   "testdata/conformance/functions.json#fn-sum-invalid-element",
@@ -512,10 +517,12 @@ tests = [
 [[ability]]
 id = "fn.to_string"
 upstream = "FnDispatcher: to_string($arg)"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Emits compact RFC 8259 UTF-8 JSON with sorted map keys and unescaped non-ASCII runes and '/', whereas PHP json_encode escapes non-ASCII characters as \\uXXXX and '/' as \\/."
 tests = [
   "conformance_test.go::TestPHPParityFunctions",
+  "conformance_test.go::TestDocumentedPHPDivergences",
   "jmespath_test.go::TestNegativeFloatToStringAndNilContext",
   "testdata/conformance/functions.json#fn-to-string-string",
   "testdata/conformance/functions.json#fn-to-string-array",
@@ -539,10 +546,12 @@ tests = [
 [[ability]]
 id = "fn.values"
 upstream = "FnDispatcher: values($obj)"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Requires a JSON object per the JMESPath specification and rejects both empty and non-empty arrays with ErrInvalidType, whereas PHP 2.11.0 accepts indexed arrays."
 tests = [
   "conformance_test.go::TestPHPParityFunctions",
+  "conformance_test.go::TestDocumentedPHPDivergences",
   "testdata/conformance/functions.json#fn-values-object",
   "testdata/conformance/functions.json#fn-values-invalid-type",
 ]
@@ -550,10 +559,12 @@ tests = [
 [[ability]]
 id = "fn.merge"
 upstream = "FnDispatcher: merge($obj1, ...)"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Requires JSON objects per the JMESPath specification and rejects both empty and non-empty arrays with ErrInvalidType, whereas PHP 2.11.0 accepts indexed arrays."
 tests = [
   "conformance_test.go::TestPHPParityFunctions",
+  "conformance_test.go::TestDocumentedPHPDivergences",
   "testdata/conformance/functions.json#fn-merge-objects",
   "testdata/conformance/functions.json#fn-merge-three",
   "testdata/conformance/functions.json#fn-merge-invalid-type",

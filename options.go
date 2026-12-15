@@ -79,8 +79,16 @@ func WithMaxTokens(n int) Option { return changeLimits(func(l *Limits) { l.MaxTo
 // WithMaxInputBytes sets the SearchJSON document size limit.
 func WithMaxInputBytes(n int) Option { return changeLimits(func(l *Limits) { l.MaxInputBytes = n }) }
 
+// WithMaxInputElements sets the maximum number of JSON values and object entries decoded by SearchJSON and JSON literals.
+func WithMaxInputElements(n int) Option {
+	return changeLimits(func(l *Limits) { l.MaxInputElements = n })
+}
+
 // WithCacheSize sets the runtime cache capacity. WithCacheSize(0) disables it.
 func WithCacheSize(n int) Option { return changeLimits(func(l *Limits) { l.MaxCacheEntries = n }) }
+
+// WithMaxCacheBytes sets the runtime cache retained-byte budget. WithMaxCacheBytes(0) disables caching.
+func WithMaxCacheBytes(n int) Option { return changeLimits(func(l *Limits) { l.MaxCacheBytes = n }) }
 
 // CustomFunc receives evaluated arguments and returns a JMESPath value or error.
 // PHP equivalent: a callable registered with JmesPath\FnDispatcher.

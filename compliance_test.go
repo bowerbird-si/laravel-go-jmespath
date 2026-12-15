@@ -53,7 +53,7 @@ func TestCompliance(t *testing.T) {
 					if err != nil {
 						t.Fatalf("%s: %v", c.Expression, err)
 					}
-					want, err := decodeJSON(t.Context(), c.Result, DefaultLimits().MaxDepth)
+					want, err := decodeJSON(t.Context(), c.Result, DefaultLimits().MaxDepth, DefaultLimits().MaxInputElements)
 					if err != nil {
 						t.Fatalf("%s: invalid fixture result: %v", c.Expression, err)
 					}

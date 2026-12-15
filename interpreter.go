@@ -14,34 +14,76 @@ type evaluator struct {
 }
 
 // ExpRef is a compiled expression reference such as &name, with captured
-// variables and a shared evaluation budget. PHP equivalent: the callable
-// produced by JmesPath\TreeInterpreter for an expref node.
+// lexical variables. PHP equivalent: the callable produced by
+// JmesPath\TreeInterpreter for an expref node.
 //
-// Evaluate is intended for synchronous use, including inside a CustomFunc.
+// An ExpRef returned by Search is immutable and safe to reuse across
+// evaluations or goroutines. When passed into another evaluation (or into a
+// CustomFunc), it runs under the active evaluation's context and limits while
+// preserving its captured lexical scope.
 type ExpRef struct {
-	evaluator evaluator
 	node      ASTNode
+	scope     *lexicalScope
+	limits    Limits
+	functions map[string]CustomFunc
+	bound     *evaluator
 }
 
-// Evaluate applies the reference to data using its captured variables and
-// remaining evaluation budget. For example, &name extracts the name field.
+// Evaluate applies the reference to data using its captured variables. When
+// invoked synchronously inside a CustomFunc, it shares the active evaluation's
+// context and remaining budget; otherwise it uses a fresh budget with its
+// configured limits.
 func (r *ExpRef) Evaluate(data any) (any, error) {
-	if r == nil || r.evaluator.budget == nil {
+	return r.EvaluateContext(context.Background(), data)
+}
+
+// EvaluateContext applies the reference to data with cancellation from ctx.
+// When invoked synchronously inside a CustomFunc, it shares the active
+// evaluation's context and remaining budget (and also honors ctx cancellation).
+func (r *ExpRef) EvaluateContext(ctx context.Context, data any) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r == nil || r.node.Type == "" {
 		return nil, fail(ErrInvalidValue, "uninitialized expression reference")
 	}
-	if err := r.evaluator.budget.ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	value, err := r.evaluator.visit(r.node, data)
+	if r.bound != nil {
+		return r.bound.evalRef(r, data)
+	}
+	ev := evaluator{
+		budget:    newBudget(ctx, r.limits),
+		functions: r.functions,
+		scope:     r.scope,
+	}
+	value, err := ev.visit(r.node, data)
 	if err != nil {
 		return nil, err
 	}
-	if r.evaluator.budget.activeDepth == 0 {
-		if err := validateOutput(value, r.evaluator.budget); err != nil {
-			return nil, err
-		}
+	if err := validateOutput(value, ev.budget); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return value, nil
+}
+
+func (e evaluator) evalRef(ref *ExpRef, data any) (any, error) {
+	if ref == nil || ref.node.Type == "" {
+		return nil, fail(ErrInvalidValue, "uninitialized expression reference")
+	}
+	if err := e.budget.ctx.Err(); err != nil {
+		return nil, err
+	}
+	child := evaluator{
+		budget:    e.budget,
+		functions: e.functions,
+		scope:     ref.scope,
+	}
+	return child.visit(ref.node, data)
 }
 
 func evaluate(ctx context.Context, e *Expression, data any, c configuration) (any, error) {
@@ -104,7 +146,12 @@ func (e evaluator) visit(node ASTNode, data any) (any, error) {
 		}
 		return nil, fail(ErrUndefinedVariable, "variable is outside the current scope")
 	case NodeType(TokenExpRef):
-		return &ExpRef{evaluator: e, node: node.Children[0]}, nil
+		return &ExpRef{
+			node:      node.Children[0],
+			scope:     e.scope,
+			limits:    e.budget.limits,
+			functions: e.functions,
+		}, nil
 	case nodeSubexpr, NodeType(TokenPipe), NodeType(TokenOr), NodeType(TokenAnd), nodeCondition:
 		left, err := e.visit(node.Children[0], data)
 		if err != nil {

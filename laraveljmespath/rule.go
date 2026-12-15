@@ -83,6 +83,9 @@ func (r ValidationRule) Validate(ctx context.Context, field validation.Field) er
 	if !ok {
 		return field.Fail(msg)
 	}
+	if len(text) > rt.Limits().MaxExpressionBytes {
+		return field.Fail(msg)
+	}
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -92,6 +95,8 @@ func (r ValidationRule) Validate(ctx context.Context, field validation.Field) er
 	return nil
 }
 
+const maxPointerIndirections = 16
+
 func extractStringValue(v any) (text string, isNil bool, ok bool) {
 	if v == nil {
 		return "", true, false
@@ -100,7 +105,10 @@ func extractStringValue(v any) (text string, isNil bool, ok bool) {
 		return s, false, true
 	}
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Pointer {
+	for hops := 0; rv.Kind() == reflect.Pointer; hops++ {
+		if hops >= maxPointerIndirections {
+			return "", false, false
+		}
 		if rv.IsNil() {
 			return "", true, false
 		}

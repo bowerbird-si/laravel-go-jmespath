@@ -1,16 +1,25 @@
 package jmespath
 
 import (
+	"container/list"
 	"context"
 	"sync"
 )
 
+type cacheEntry struct {
+	key  string
+	expr *Expression
+	size int
+}
+
 // Runtime compiles, caches, and evaluates queries. It can be shared across
 // goroutines. PHP equivalent: JmesPath\AstRuntime.
 type Runtime struct {
-	config configuration
-	mu     sync.RWMutex
-	cache  map[string]*Expression
+	config     configuration
+	mu         sync.Mutex
+	cache      map[string]*list.Element
+	lru        *list.List
+	cacheBytes int
 }
 
 // NewRuntime creates a runtime, for example NewRuntime(WithCacheSize(32)).
@@ -28,9 +37,16 @@ func (r *Runtime) Limits() Limits { return r.config.limits }
 
 // CacheLen returns the number of compiled queries currently cached.
 func (r *Runtime) CacheLen() int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return len(r.cache)
+}
+
+// CacheBytes returns the estimated retained byte size of currently cached queries.
+func (r *Runtime) CacheBytes() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cacheBytes
 }
 
 // ClearCache drops all cached queries.
@@ -38,45 +54,114 @@ func (r *Runtime) ClearCache() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cache = nil
+	r.lru = nil
+	r.cacheBytes = 0
 }
 
 // Compile returns a reusable expression from the cache or compiles it.
 // PHP equivalent: the parsing stage of JmesPath\AstRuntime.
 func (r *Runtime) Compile(expression string) (*Expression, error) {
 	capacity := r.config.limits.MaxCacheEntries
-	if capacity == 0 {
+	maxBytes := r.config.limits.MaxCacheBytes
+	if capacity == 0 || maxBytes == 0 {
 		return compile(expression, r.config)
 	}
 	if len(expression) > r.config.limits.MaxExpressionBytes {
 		return nil, fail(ErrExpressionTooLong, "query is too long")
 	}
-	r.mu.RLock()
-	cached := r.cache[expression]
-	r.mu.RUnlock()
-	if cached != nil {
+	r.mu.Lock()
+	if elem, ok := r.cache[expression]; ok {
+		r.lru.MoveToFront(elem)
+		cached := elem.Value.(*cacheEntry).expr
+		r.mu.Unlock()
 		return cached, nil
 	}
+	r.mu.Unlock()
+
 	compiled, err := compile(expression, r.config)
 	if err != nil {
 		return nil, err
 	}
+	size := expressionSize(compiled)
+	entryCap := maxBytes
+	if maxBytes >= 1024 {
+		entryCap = max(256, maxBytes/4)
+	}
+	if size > entryCap || size > maxBytes {
+		// Oversized expressions (such as queries containing large JSON literals)
+		// are returned for immediate use without evicting hot cached entries.
+		return compiled, nil
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if cached = r.cache[expression]; cached != nil {
-		return cached, nil
+	if elem, ok := r.cache[expression]; ok {
+		r.lru.MoveToFront(elem)
+		return elem.Value.(*cacheEntry).expr, nil
 	}
-	if r.cache == nil || len(r.cache) >= capacity {
-		r.cache = make(map[string]*Expression)
+	if r.cache == nil {
+		r.cache = make(map[string]*list.Element)
+		r.lru = list.New()
 	}
-	r.cache[compiled.source] = compiled
+	for (len(r.cache) >= capacity || r.cacheBytes+size > maxBytes) && r.lru.Len() > 0 {
+		oldest := r.lru.Back()
+		ent := oldest.Value.(*cacheEntry)
+		r.lru.Remove(oldest)
+		delete(r.cache, ent.key)
+		r.cacheBytes -= ent.size
+	}
+	if len(r.cache) >= capacity || r.cacheBytes+size > maxBytes {
+		return compiled, nil
+	}
+	entry := &cacheEntry{key: compiled.source, expr: compiled, size: size}
+	elem := r.lru.PushFront(entry)
+	r.cache[compiled.source] = elem
+	r.cacheBytes += size
 	return compiled, nil
+}
+
+func expressionSize(e *Expression) int {
+	return len(e.source) + astSize(e.root)
+}
+
+func astSize(node ASTNode) int {
+	size := 64 + len(node.Type) + len(node.From) + literalSize(node.Value)
+	for _, child := range node.Children {
+		size += astSize(child)
+	}
+	return size
+}
+
+func literalSize(v any) int {
+	switch x := v.(type) {
+	case nil:
+		return 0
+	case string:
+		return 16 + len(x)
+	case []any:
+		size := 24 + 16*len(x)
+		for _, elem := range x {
+			size += literalSize(elem)
+		}
+		return size
+	case map[string]any:
+		size := 48 + 32*len(x)
+		for k, val := range x {
+			size += len(k) + literalSize(val)
+		}
+		return size
+	default:
+		return 16
+	}
 }
 
 func (r *Runtime) compileWith(source string, c configuration) (*Expression, error) {
 	base, requested := r.config.limits, c.limits
 	if requested.MaxDepth == base.MaxDepth && requested.MaxTokens == base.MaxTokens &&
 		requested.MaxExpressionBytes == base.MaxExpressionBytes &&
-		requested.MaxCacheEntries == base.MaxCacheEntries {
+		requested.MaxInputElements == base.MaxInputElements &&
+		requested.MaxCacheEntries == base.MaxCacheEntries &&
+		requested.MaxCacheBytes == base.MaxCacheBytes {
 		return r.Compile(source)
 	}
 	return compile(source, c)
@@ -113,7 +198,8 @@ func (r *Runtime) SearchJSON(expression string, data []byte, opts ...EvalOption)
 	return r.SearchJSONContext(context.Background(), expression, data, opts...)
 }
 
-// SearchJSONContext decodes JSON and evaluates a query with cancellation from ctx.
+// SearchJSONContext compiles the query, decodes a bounded JSON document, and
+// evaluates the query with cancellation from ctx.
 func (r *Runtime) SearchJSONContext(ctx context.Context, expression string, data []byte, opts ...EvalOption) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -128,11 +214,11 @@ func (r *Runtime) SearchJSONContext(ctx context.Context, expression string, data
 	if len(data) > c.limits.MaxInputBytes {
 		return nil, fail(ErrInputTooLarge, "JSON document is too large")
 	}
-	value, err := decodeJSON(ctx, data, c.limits.MaxDepth)
+	e, err := r.compileWith(expression, c)
 	if err != nil {
 		return nil, err
 	}
-	e, err := r.compileWith(expression, c)
+	value, err := decodeJSON(ctx, data, c.limits.MaxDepth, c.limits.MaxInputElements)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +248,8 @@ func (e *Expression) SearchContext(ctx context.Context, data any, opts ...EvalOp
 	}
 	base := e.config.limits
 	if c.limits.MaxDepth < base.MaxDepth || c.limits.MaxTokens < base.MaxTokens ||
-		c.limits.MaxExpressionBytes < base.MaxExpressionBytes {
+		c.limits.MaxExpressionBytes < base.MaxExpressionBytes ||
+		c.limits.MaxInputElements < base.MaxInputElements {
 		e, err = compile(e.source, c)
 		if err != nil {
 			return nil, err
