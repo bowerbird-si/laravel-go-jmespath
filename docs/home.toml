@@ -1,0 +1,73 @@
+tagline = "Go port of mtdowling/jmespath.php: JMESPath query parser and evaluator for JSON documents."
+lead = "Evaluates JMESPath projections, pipes, slices, filters, JEP-18 let bindings, and all 26 built-in functions in a stdlib-only core package with bounded depth, step, and output limits, plus a Laravel for Go adapter. Verified against 223 PHP fixtures and 1,009 compliance cases."
+install = "go get github.com/bowerbird-si/laravel-go-jmespath"
+
+[[feature]]
+title = "Full JMESPath and JEP-18 let"
+text = "Supports identifiers, quoted keys, slices, wildcards, flatten, filters, pipes, multiselects, expression references, and lexical let bindings."
+
+[[feature]]
+title = "All 26 built-in functions"
+text = "Implements every standard JMESPath function with UTF-8 rune handling, stable code-point sorting, JSON-semantic equality, and custom function hooks."
+
+[[feature]]
+title = "Bounded for untrusted queries"
+text = "Enforces configurable limits on query length, tokens, nesting depth, evaluation steps, output elements, output bytes, JSON size, and cache entries."
+
+[[feature]]
+title = "Stdlib-only core package"
+text = "Import github.com/bowerbird-si/laravel-go-jmespath directly in any Go service, worker, or CLI with zero third-party dependencies."
+
+[[feature]]
+title = "Laravel for Go integration"
+text = "Register laraveljmespath.New() for JMESPATH_* environment configuration, context-aware Search and SearchJSON helpers, and a form ValidationRule."
+
+[[feature]]
+title = "Verified parity and compliance"
+text = "Tested against 223 PHP 8.5 fixtures from mtdowling/jmespath.php 2.11.0, 1,009 jmespath.test compliance cases, and 3 Go fuzz targets."
+
+[[example]]
+title = "Query JSON documents directly"
+text = "Evaluate JMESPath expressions against Go maps or raw JSON bytes with jmespath.Search and jmespath.SearchJSON."
+lang = "go"
+code = '''
+payload := []byte(`{"items":[{"name":"alpha","active":true},{"name":"beta","active":false}]}`)
+result, err := jmespath.SearchJSON("items[?active].name", payload)
+if err != nil {
+	return err
+}
+fmt.Println(result)
+// Output: [alpha]
+'''
+
+[[example]]
+title = "Validate and run queries in Laravel for Go"
+text = "Register laraveljmespath.New(), validate query fields with laraveljmespath.Rule(), and execute with request context cancellation."
+lang = "go"
+code = '''
+type searchRequest struct {
+	Query string `json:"query"`
+}
+
+func (f *searchRequest) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Query, rule.Required, laraveljmespath.Rule()),
+	)
+}
+'''
+
+[[example]]
+title = "Bind variables with JEP-18 let"
+text = "Capture outer fields with let and combine them inside nested projections."
+lang = "go"
+code = '''
+payload := []byte(`{"tenant":"acme","orders":[{"id":"ord-1","total":120},{"id":"ord-2","total":45}]}`)
+result, err := jmespath.SearchJSON(
+	"let $t = tenant in orders[?total >= `100`].{tenant: $t, id: id}",
+	payload,
+)
+if err != nil {
+	return err
+}
+fmt.Println(result)
+'''

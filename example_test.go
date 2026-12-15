@@ -8,8 +8,20 @@ import (
 
 // The quick start: the README shows this example, and CI runs it.
 func Example() {
-	fmt.Println(jmespath.Version != "")
-	// Output: true
+	data := map[string]any{
+		"foo": map[string]any{
+			"bar": map[string]any{"baz": 1},
+			"bam": map[string]any{"baz": 2},
+			"boo": map[string]any{"baz": 3},
+		},
+	}
+
+	result, err := jmespath.Search("sort(foo.*.baz)", data)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(result)
+	// Output: [1 2 3]
 }
 
 func ExampleSearch() {
