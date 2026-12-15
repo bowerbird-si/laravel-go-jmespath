@@ -144,7 +144,16 @@ func (e evaluator) visit(node ASTNode, data any) (any, error) {
 		}
 		return nil, nil
 	case nodeSlice:
-		return sliceValue(data, node.Value.(sliceBounds), b)
+		bounds := node.Value.(sliceBounds)
+		if bounds.present[2] && bounds.values[2] == 0 {
+			if _, ok := stringValue(data); ok {
+				return nil, fail(ErrInvalidValue, "slice step cannot be zero")
+			}
+		}
+		if _, ok := arrayValue(data); !ok {
+			return nil, nil
+		}
+		return sliceValue(data, bounds, b)
 	case nodeProjection:
 		return e.project(node, data)
 	case NodeType(TokenFlatten):
@@ -298,14 +307,6 @@ func (e evaluator) project(node ASTNode, data any) (any, error) {
 	left, err := e.visit(node.Children[0], data)
 	if err != nil {
 		return nil, err
-	}
-	if node.Children[0].Type == nodeSlice {
-		if _, ok := stringValue(left); ok {
-			if node.Children[1].Type == NodeType(TokenCurrent) {
-				return left, nil
-			}
-			return nil, nil
-		}
 	}
 	out := make([]any, 0)
 	project := func(v any) error {

@@ -95,12 +95,15 @@ func TestSliceLimitsAndExtremeIndices(t *testing.T) {
 	if got, err := Slice("á🦉bc", nil, nil, &negative); got != "c🦉" || err != nil {
 		t.Fatalf("rune slice: %v, %v", got, err)
 	}
-	if got, err := Search("s[::-1]", map[string]string{"s": "á🦉b"}); got != "b🦉á" || err != nil {
-		t.Fatalf("string expression slice: %v, %v", got, err)
+	if _, err := Slice(map[string]int{"a": 1}, nil, nil, nil); !errors.Is(err, ErrInvalidType) {
+		t.Fatalf("expected ErrInvalidType for Slice on object, got %v", err)
+	}
+	if got, err := Search("s[::-1]", map[string]string{"s": "á🦉b"}); got != nil || err != nil {
+		t.Fatalf("string expression slice should return nil, got %v, %v", got, err)
 	}
 	_, err := Search("[:]", make([]int, 10000), WithMaxOutputElements(10))
 	requireLimit(t, err, ErrOutputLimitExceeded)
-	_, err = Search("[:]", strings.Repeat("é", 100), WithMaxOutputBytes(10))
+	_, err = Search("reverse(@)", strings.Repeat("é", 100), WithMaxOutputBytes(10))
 	requireLimit(t, err, ErrOutputLimitExceeded)
 }
 

@@ -11,6 +11,11 @@ import (
 // defaults. For example, Slice([]int{1, 2}, nil, nil, nil) copies both elements.
 // PHP equivalent: JmesPath\Utils::slice().
 func Slice(value any, start, stop, step *int) (any, error) {
+	if _, isStr := stringValue(value); !isStr {
+		if _, isArr := arrayValue(value); !isArr {
+			return nil, fail(ErrInvalidType, "slice expects a string or array")
+		}
+	}
 	var bounds sliceBounds
 	for i, v := range []*int{start, stop, step} {
 		if v != nil {
