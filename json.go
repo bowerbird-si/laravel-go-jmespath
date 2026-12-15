@@ -144,8 +144,10 @@ func jsonDecodeError(err error, offset int) error {
 // strings so keys and string values cannot silently turn into U+FFFD.
 func checkJSONSurrogates(ctx context.Context, data []byte) error {
 	inString := false
+	nextCheck := 4096
 	for i := 0; i < len(data); i++ {
-		if i%4096 == 0 {
+		if i >= nextCheck {
+			nextCheck = i + 4096
 			if err := ctx.Err(); err != nil {
 				return err
 			}

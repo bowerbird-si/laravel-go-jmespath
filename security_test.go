@@ -323,9 +323,68 @@ func TestForeignExpRefRebindsBudgetAndIsConcurrencySafe(t *testing.T) {
 	}
 
 	// Passing the foreign ref into a second evaluation with tighter limits must
-	// enforce the second call's limits, not the first call's.
-	_, err = Search("map($f, @)", items, WithScope(map[string]any{"f": ref}), WithMaxSteps(15))
+	// enforce the second call's limits inside the reference body (not only in
+	// map's initial array-length charge).
+	heavyRefVal, err := Search("&[name, name, name, name, name, name, name, name]", nil, WithMaxSteps(10000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	heavyRef := heavyRefVal.(*ExpRef)
+	_, err = Search("map($f, @)", items[:2], WithScope(map[string]any{"f": heavyRef}), WithMaxSteps(18))
 	requireLimit(t, err, ErrStepLimitExceeded)
+
+	// CustomFunc receiving nested *ExpRef values (inside arrays or objects) must
+	// execute them under the active evaluation's budget, not the foreign ref's.
+	invokeNested := func(args []any) (any, error) {
+		box := args[0].(map[string]any)
+		list := box["fns"].([]any)
+		fn := list[0].(*ExpRef)
+		return fn.Evaluate(items[0])
+	}
+	_, err = Search("run({fns: [$f]})", map[string]any{},
+		WithScope(map[string]any{"f": heavyRef}),
+		WithFunction("run", invokeNested),
+		WithMaxSteps(20),
+	)
+	requireLimit(t, err, ErrStepLimitExceeded)
+
+	// A CustomFunc copying *ref by value and returning the copy must not retain
+	// an active mutable budget after the callback returns.
+	var escaped *ExpRef
+	leakCopy := func(args []any) (any, error) {
+		orig := args[0].(*ExpRef)
+		cp := *orig
+		escaped = &cp
+		return orig.Evaluate(items[0])
+	}
+	if _, err := Search("leak(&name)", nil, WithFunction("leak", leakCopy)); err != nil {
+		t.Fatalf("leak callback failed: %v", err)
+	}
+	var escapeWG sync.WaitGroup
+	for range 8 {
+		escapeWG.Go(func() {
+			for range 20 {
+				got, err := escaped.Evaluate(items[0])
+				if err != nil || got != "item" {
+					t.Errorf("escaped copy Evaluate: %#v, %v", got, err)
+					return
+				}
+			}
+		})
+	}
+	escapeWG.Wait()
+
+	// Bound EvaluateContext must honor a shorter-lived callback context during
+	// traversal even while the outer evaluation context remains active.
+	bigItems := make([]int, 600)
+	runWithShortCtx := func(args []any) (any, error) {
+		fn := args[0].(*ExpRef)
+		shortCtx := &countdownContext{Context: context.Background(), remaining: 1}
+		return fn.EvaluateContext(shortCtx, bigItems)
+	}
+	if _, err := Search("short(&[*])", nil, WithFunction("short", runWithShortCtx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from shorter callback ctx, got %v", err)
+	}
 
 	// Passing the foreign ref into a canceled second call must respect the second context.
 	ctx, cancel := context.WithCancel(context.Background())

@@ -1,6 +1,9 @@
 package jmespath
 
-import "context"
+import (
+	"context"
+	"sync"
+)
 
 type lexicalScope struct {
 	names  map[string]any
@@ -11,6 +14,12 @@ type evaluator struct {
 	budget    *budget
 	functions map[string]CustomFunc
 	scope     *lexicalScope
+}
+
+type boundEval struct {
+	mu     sync.Mutex
+	active bool
+	ev     evaluator
 }
 
 // ExpRef is a compiled expression reference such as &name, with captured
@@ -26,7 +35,7 @@ type ExpRef struct {
 	scope     *lexicalScope
 	limits    Limits
 	functions map[string]CustomFunc
-	bound     *evaluator
+	bound     *boundEval
 }
 
 // Evaluate applies the reference to data using its captured variables. When
@@ -39,7 +48,8 @@ func (r *ExpRef) Evaluate(data any) (any, error) {
 
 // EvaluateContext applies the reference to data with cancellation from ctx.
 // When invoked synchronously inside a CustomFunc, it shares the active
-// evaluation's context and remaining budget (and also honors ctx cancellation).
+// evaluation's context and remaining budget while also honoring ctx
+// cancellation during traversal.
 func (r *ExpRef) EvaluateContext(ctx context.Context, data any) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -50,8 +60,20 @@ func (r *ExpRef) EvaluateContext(ctx context.Context, data any) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if r.bound != nil {
-		return r.bound.evalRef(r, data)
+	if g := r.bound; g != nil {
+		g.mu.Lock()
+		if g.active {
+			prevCallCtx := g.ev.budget.callCtx
+			g.ev.budget.callCtx = ctx
+			value, err := g.ev.evalRef(r, data)
+			g.ev.budget.callCtx = prevCallCtx
+			g.mu.Unlock()
+			if err == nil {
+				err = ctx.Err()
+			}
+			return value, err
+		}
+		g.mu.Unlock()
 	}
 	ev := evaluator{
 		budget:    newBudget(ctx, r.limits),
@@ -77,6 +99,11 @@ func (e evaluator) evalRef(ref *ExpRef, data any) (any, error) {
 	}
 	if err := e.budget.ctx.Err(); err != nil {
 		return nil, err
+	}
+	if e.budget.callCtx != nil {
+		if err := e.budget.callCtx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	child := evaluator{
 		budget:    e.budget,

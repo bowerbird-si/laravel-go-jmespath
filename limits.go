@@ -56,7 +56,7 @@ func (l Limits) Validate() error {
 }
 
 type budget struct {
-	ctx                context.Context
+	ctx, callCtx       context.Context
 	limits             Limits
 	steps, elements    int
 	bytes, activeDepth int
@@ -74,6 +74,11 @@ func (b *budget) work(n int) error {
 	if n > 0 && b.steps/256 != (b.steps-n)/256 {
 		if err := b.ctx.Err(); err != nil {
 			return err
+		}
+		if b.callCtx != nil {
+			if err := b.callCtx.Err(); err != nil {
+				return err
+			}
 		}
 	}
 	b.steps -= n

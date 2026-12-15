@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 )
@@ -47,28 +48,19 @@ func (e evaluator) call(name string, args []any) (any, error) {
 		return nil, err
 	}
 	if custom, ok := e.functions[name]; ok {
+		guard := &boundEval{active: true, ev: e}
 		callArgs := make([]any, len(args))
-		var boundRefs []*ExpRef
-		evCopy := e
 		for i, arg := range args {
-			if ref, isRef := arg.(*ExpRef); isRef && ref != nil {
-				wrapped := &ExpRef{
-					node:      ref.node,
-					scope:     ref.scope,
-					limits:    e.budget.limits,
-					functions: e.functions,
-					bound:     &evCopy,
-				}
-				boundRefs = append(boundRefs, wrapped)
-				callArgs[i] = wrapped
-			} else {
-				callArgs[i] = arg
+			rebound, _, err := rebindCustomValue(arg, guard, 1, e.budget)
+			if err != nil {
+				return nil, err
 			}
+			callArgs[i] = rebound
 		}
 		defer func() {
-			for _, ref := range boundRefs {
-				ref.bound = nil
-			}
+			guard.mu.Lock()
+			guard.active = false
+			guard.mu.Unlock()
 		}()
 		return custom(callArgs)
 	}
@@ -456,4 +448,169 @@ func orderValues(e evaluator, name string, a collection, ref *ExpRef) (any, erro
 		out[i] = item.value
 	}
 	return out, nil
+}
+
+// rebindCustomValue binds any top-level or nested *ExpRef values inside
+// CustomFunc arguments to guard so synchronous invocations share the active
+// evaluation budget and context. Containers without any nested *ExpRef are
+// returned unmodified.
+func rebindCustomValue(v any, guard *boundEval, depth int, b *budget) (any, bool, error) {
+	if v == nil {
+		return nil, false, nil
+	}
+	if ref, ok := v.(*ExpRef); ok {
+		if ref == nil {
+			return nil, false, nil
+		}
+		return &ExpRef{
+			node:      ref.node,
+			scope:     ref.scope,
+			limits:    guard.ev.budget.limits,
+			functions: guard.ev.functions,
+			bound:     guard,
+		}, true, nil
+	}
+	switch x := v.(type) {
+	case bool, string, int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64, uintptr, float32, float64:
+		return v, false, nil
+	case []any:
+		if len(x) == 0 {
+			return x, false, nil
+		}
+		if err := b.depth(depth); err != nil {
+			return nil, false, err
+		}
+		var cloned []any
+		for i, elem := range x {
+			if err := b.work(1); err != nil {
+				return nil, false, err
+			}
+			rebound, changed, err := rebindCustomValue(elem, guard, depth+1, b)
+			if err != nil {
+				return nil, false, err
+			}
+			if changed && cloned == nil {
+				cloned = make([]any, len(x))
+				copy(cloned, x[:i])
+			}
+			if cloned != nil {
+				cloned[i] = rebound
+			}
+		}
+		if cloned != nil {
+			return cloned, true, nil
+		}
+		return x, false, nil
+	case map[string]any:
+		if len(x) == 0 {
+			return x, false, nil
+		}
+		if err := b.depth(depth); err != nil {
+			return nil, false, err
+		}
+		var cloned map[string]any
+		for k, val := range x {
+			if err := b.work(1); err != nil {
+				return nil, false, err
+			}
+			rebound, changed, err := rebindCustomValue(val, guard, depth+1, b)
+			if err != nil {
+				return nil, false, err
+			}
+			if changed && cloned == nil {
+				cloned = make(map[string]any, len(x))
+				for okKey, okVal := range x {
+					cloned[okKey] = okVal
+				}
+			}
+			if cloned != nil {
+				cloned[k] = rebound
+			}
+		}
+		if cloned != nil {
+			return cloned, true, nil
+		}
+		return x, false, nil
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Slice:
+		n := rv.Len()
+		if n == 0 {
+			return v, false, nil
+		}
+		elemType := rv.Type().Elem()
+		if elemType.Kind() != reflect.Interface && elemType != reflect.TypeFor[*ExpRef]() &&
+			elemType.Kind() != reflect.Slice && elemType.Kind() != reflect.Map {
+			return v, false, nil
+		}
+		if err := b.depth(depth); err != nil {
+			return nil, false, err
+		}
+		var cloned []any
+		for i := range n {
+			if err := b.work(1); err != nil {
+				return nil, false, err
+			}
+			elem := rv.Index(i).Interface()
+			rebound, changed, err := rebindCustomValue(elem, guard, depth+1, b)
+			if err != nil {
+				return nil, false, err
+			}
+			if changed && cloned == nil {
+				cloned = make([]any, n)
+				for j := range i {
+					cloned[j] = rv.Index(j).Interface()
+				}
+			}
+			if cloned != nil {
+				cloned[i] = rebound
+			}
+		}
+		if cloned != nil {
+			return cloned, true, nil
+		}
+		return v, false, nil
+	case reflect.Map:
+		if rv.Type().Key().Kind() != reflect.String || rv.Len() == 0 {
+			return v, false, nil
+		}
+		valType := rv.Type().Elem()
+		if valType.Kind() != reflect.Interface && valType != reflect.TypeFor[*ExpRef]() &&
+			valType.Kind() != reflect.Slice && valType.Kind() != reflect.Map {
+			return v, false, nil
+		}
+		if err := b.depth(depth); err != nil {
+			return nil, false, err
+		}
+		var cloned map[string]any
+		iter := rv.MapRange()
+		for iter.Next() {
+			if err := b.work(1); err != nil {
+				return nil, false, err
+			}
+			k := iter.Key().String()
+			val := iter.Value().Interface()
+			rebound, changed, err := rebindCustomValue(val, guard, depth+1, b)
+			if err != nil {
+				return nil, false, err
+			}
+			if changed && cloned == nil {
+				cloned = make(map[string]any, rv.Len())
+				copyIter := rv.MapRange()
+				for copyIter.Next() {
+					cloned[copyIter.Key().String()] = copyIter.Value().Interface()
+				}
+			}
+			if cloned != nil {
+				cloned[k] = rebound
+			}
+		}
+		if cloned != nil {
+			return cloned, true, nil
+		}
+		return v, false, nil
+	}
+	return v, false, nil
 }
