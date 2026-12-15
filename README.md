@@ -60,11 +60,11 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-jmespath/blob/main/do
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-jmespath` | none | — | — | 1.27 |
+| `github.com/bowerbird-si/laravel-go-jmespath` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-33 tests · 223 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
+38 tests · 223 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
