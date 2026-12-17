@@ -65,7 +65,7 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - **Parser and lexer edge cases:** Go rejects trailing commas in function argument lists (`length(@,)`) per the JMESPath grammar (PHP accepts them), and `Token.Position` reports the 0-based start byte offset for two-character operators (`==`, `!=`, `<=`, `>=`, `&&`, `||`) rather than PHP's second-character offset.
 - **PHP-only runtime helpers:** Direct PHP helpers `Utils::toArray`, `Utils::add`, `Utils::stableSort` and PHP `ArrayAccess`/`Countable`/`__toString` objects are not ported; Go uses native slices, maps, `slices.SortStableFunc`, and `SearchJSON`.
 - **Resource limits and deterministic map order:** Parsing, JSON decoding, and evaluation enforce configurable limits (`jmespath.DefaultLimits()`), and object projections (`*`), `keys()`, `values()`, and `to_string()` iterate map keys in sorted order.
-- **32-bit compatibility:** The stdlib-only root `jmespath` core builds and passes tests on `GOARCH=386`; the `laraveljmespath` adapter is excluded from 32-bit builds because `go.laravel.com` v0.3.0's pagination package overflows 32-bit `int`.
+- **32-bit compatibility:** The stdlib-only root `jmespath` core builds and passes tests on `GOARCH=386`; the `laraveljmespath` adapter is excluded from 32-bit builds because `go.laravel.com` v0.4.0's pagination package overflows 32-bit `int`.
 
 ## Installation and configuration
 
@@ -76,7 +76,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-jmespath/blob/main/do
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-jmespath` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-jmespath` | `go.laravel.com` v0.4.0 | v0.4.0 | v0.4.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
